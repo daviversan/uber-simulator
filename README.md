@@ -23,6 +23,18 @@ marcador laranja se move no admin.
 
 Para recomeçar do zero, inclusive o banco: `docker compose down -v`.
 
+### LLM local (Ollama)
+
+O primeiro `docker compose up` baixa ~2,2 GB de modelos (`ollama-pull`); os seguintes só conferem
+a versão. As APIs não esperam o download: o mapa sobe na hora e o chat fica disponível quando o
+pull termina (`docker compose logs -f ollama-pull`).
+
+- Docker no Mac não usa a GPU: o modelo roda em CPU (~5–15 tokens/s). Reserve ≥ 8 GB de RAM
+  para o Docker Desktop.
+- A porta do Ollama não é publicada (ele não tem autenticação). Para testar:
+  `docker compose exec ollama ollama run qwen2.5:3b "olá"`.
+- Para trocar de modelo, mude `LLM_MODEL`/`EMBED_MODEL` no `.env` e rode `docker compose up ollama-pull`.
+
 ## Arquitetura
 
 ```
@@ -91,17 +103,19 @@ recebe `{"type":"response","id":"1","ok":true,"data":[…]}`. As ops ficam em `r
 
 | Arquivo | O que faz |
 |---|---|
-| `docker-compose.yml` | Sobe Redis, Postgres, `migrate` (cria as tabelas e termina), 4 APIs, nginx e simulador. |
+| `docker-compose.yml` | Sobe Redis, Postgres, `migrate` (cria as tabelas e termina), 4 APIs, nginx, simulador, `ollama` (LLM local) e `ollama-pull` (baixa os modelos e termina). |
 | `nginx/nginx.conf` | Load balancer: distribui HTTP e WebSocket entre as 4 APIs. |
 | `.env.example` | Modelo do `.env`: senha do Postgres e limites do filtro de movimento. |
 | `backend/Dockerfile`, `simulator/Dockerfile` | Imagens Python. `certs/` serve para proxy corporativo (Zscaler). |
+| `ollama/Dockerfile` | Servidor de LLM local com o certificado do proxy (quem baixa os modelos é o servidor). |
 
 ### Backend (`backend/app/`)
 
 | Arquivo | O que faz |
 |---|---|
 | `main.py` | Cria o app FastAPI, as rotas das páginas, o `/health` e o `/ws`. Inicia o fanout ao subir. |
-| `settings.py` | Configuração lida do ambiente (URLs, filtro de movimento). |
+| `settings.py` | Configuração lida do ambiente (URLs, filtro de movimento, modelos do LLM). |
+| `ai/llm.py` | Cliente do LLM (SDK `openai` falando com o Ollama), usado pelo chat e pelo RAG. |
 | `ws_handler.py` | Recebe cada mensagem do WebSocket: valida, autoriza por papel e despacha. |
 | `ws.py` | `ConnectionManager`: sockets desta instância, área visível de cada admin, `broadcast`. |
 | `rpc.py` | Registro das ops de pedido/resposta e de quem pode chamar cada uma. |

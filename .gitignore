@@ -13,3 +13,5 @@ backend/certs/*.crt
 !backend/certs/.gitkeep
 simulator/certs/*.crt
 !simulator/certs/.gitkeep
+ollama/certs/*.crt
+!ollama/certs/.gitkeep

@@ -14,6 +14,12 @@ class Settings(BaseSettings):
     # Sem notícias há stale_after_s, o job de limpeza tira o motorista do mapa.
     stale_after_s: float = 300.0
 
+    # LLM local (Ollama). /v1 é o endpoint compatível com a API da OpenAI: usamos
+    # o SDK `openai` e trocar de provedor vira só mudar estas variáveis.
+    llm_base_url: str = "http://ollama:11434/v1"
+    llm_model: str = "qwen2.5:3b"
+    embed_model: str = "nomic-embed-text"
+
     @model_validator(mode="after")
     def _heartbeat_well_below_stale(self) -> "Settings":
         # Folga para perder até 3 heartbeats seguidos sem o motorista sumir do mapa.

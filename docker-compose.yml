@@ -1,7 +1,8 @@
 # Arquitetura:
 #
 #   navegador / simulador ──▶ nginx (:8080) ──▶ api_1..api_4 ──▶ Redis (estado atual + pub/sub)
-#                                                          └──▶ Postgres (histórico)
+#                                                          ├──▶ Postgres (histórico)
+#                                                          └──▶ Ollama (LLM local, chat)
 #
 # As 4 APIs são idênticas e sem estado: qualquer uma atende qualquer cliente,
 # porque tudo que é compartilhado mora no Redis ou no Postgres.
@@ -80,6 +81,38 @@ services:
       api_3: { condition: service_healthy }
       api_4: { condition: service_healthy }
 
+  # LLM local (use case 3). Só na rede interna: o Ollama não tem autenticação,
+  # então não publicamos a porta 11434 no host. Para testar: docker compose exec ollama ...
+  ollama:
+    build: ./ollama
+    environment:
+      # Mantém o modelo na RAM por 30 min sem uso (padrão: 5). Recarregar ~2 GB
+      # em CPU leva segundos e deixaria lenta a primeira pergunta após uma pausa.
+      - OLLAMA_KEEP_ALIVE=30m
+    volumes:
+      - ollama-data:/root/.ollama   # modelos baixados sobrevivem a `down` (não a `down -v`)
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Baixa os modelos uma vez e termina (mesmo padrão do `migrate`). O CLI só dá
+  # a ordem: quem baixa e guarda no volume é o servidor `ollama`. Nos boots
+  # seguintes o pull só confere a versão e termina em segundos.
+  #
+  # As APIs NÃO dependem deste serviço de propósito: o chat é opcional, e o
+  # mapa não pode ficar fora do ar esperando ~2 GB de download (isolar falhas).
+  ollama-pull:
+    build: ./ollama
+    environment:
+      - OLLAMA_HOST=ollama:11434
+    entrypoint: ["sh", "-c", "ollama pull \"$$LLM_MODEL\" && ollama pull \"$$EMBED_MODEL\""]
+    env_file: [.env]   # LLM_MODEL / EMBED_MODEL: os mesmos nomes que a API usa
+    depends_on:
+      ollama:
+        condition: service_healthy
+
   simulator:
     build: ./simulator
     environment:
@@ -100,3 +133,4 @@ services:
 volumes:
   redis-data:
   postgres-data:
+  ollama-data:
