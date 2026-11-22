@@ -67,6 +67,16 @@ export function createMap() {
       onMarkerClick = fn;
     },
 
+    // Centraliza no motorista e mostra o nome dele. Devolve false se ele não
+    // está no mapa (saiu, ou o id veio errado).
+    focusDriver(driverId) {
+      const marker = markers.get(driverId);
+      if (!marker) return false;
+      map.flyTo(marker.getLatLng(), 15);
+      marker.openTooltip();
+      return true;
+    },
+
     // Começa uma trilha vazia para o motorista (substitui a anterior).
     startTrail(driverId) {
       clearTrail();

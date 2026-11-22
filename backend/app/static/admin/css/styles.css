@@ -202,3 +202,74 @@ html, body {
   opacity: 0.5;
   cursor: default;
 }
+
+/* --- Chat ------------------------------------------------------------------ */
+
+.chat-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0.75rem;
+}
+
+#chat-log {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  max-height: calc(100vh - 16rem);
+  overflow-y: auto;
+  margin-bottom: 0.75rem;
+}
+
+.chat-msg {
+  padding: 0.5rem 0.7rem;
+  border-radius: 6px;
+  font-size: 0.85rem;
+  line-height: 1.4;
+  white-space: pre-wrap; /* o modelo responde com quebras de linha em listas */
+}
+
+.chat-msg small {
+  display: block;
+  margin-top: 0.35rem;
+  color: var(--text-dim);
+  font-size: 0.72rem;
+}
+
+.chat-user { align-self: flex-end; background: var(--accent); color: #0d0f14; }
+.chat-bot { align-self: flex-start; background: var(--bg); border: 1px solid var(--border); }
+.chat-thinking { align-self: flex-start; color: var(--text-dim); font-style: italic; }
+.chat-error { align-self: flex-start; color: #ff6b6b; border: 1px solid #ff6b6b; }
+
+#chat-form {
+  display: flex;
+  gap: 0.5rem;
+}
+
+#chat-input {
+  flex: 1;
+  min-width: 0;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  color: var(--text);
+  border-radius: 4px;
+  padding: 0.45rem 0.5rem;
+}
+
+#chat-form button,
+#chat-new {
+  background: var(--accent);
+  border: none;
+  color: #0d0f14;
+  border-radius: 4px;
+  padding: 0.35rem 0.7rem;
+  cursor: pointer;
+  font-size: 0.85rem;
+}
+
+#chat-form button:disabled,
+#chat-input:disabled {
+  opacity: 0.5;
+  cursor: default;
+}

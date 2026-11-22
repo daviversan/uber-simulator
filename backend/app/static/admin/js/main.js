@@ -1,6 +1,7 @@
 // Tela do admin: mapa da frota em tempo real + painéis (Simulação, Analytics, Jobs).
 import { api, ready, socket } from "./api.js";
 import { setupAnalyticsPanel } from "./analytics.js";
+import { setupChatPanel } from "./chat.js";
 import { createFleet } from "./fleet.js";
 import { setupJobsPanel } from "./jobs.js";
 import { createMap } from "./map.js";
@@ -17,6 +18,18 @@ function setupTabs() {
       btn.classList.add("active");
       document.getElementById(`tab-${btn.dataset.tab}`).classList.add("active");
     });
+  }
+}
+
+// Mostra a trilha do motorista. As posições ao vivo já começam a estendê-la;
+// o histórico do banco entra à frente quando chegar. Usado pelo clique no
+// marcador e pelo chat (quando a resposta cita um motorista).
+async function showTrail(driverId) {
+  map.startTrail(driverId);
+  try {
+    map.prependTrail(driverId, await api.getDriverHistory(driverId));
+  } catch (err) {
+    console.warn("histórico indisponível:", err.message);
   }
 }
 
@@ -54,16 +67,7 @@ async function startFleet(fleet, map) {
   map.leaflet.on("moveend", sendViewport);
   sendViewport();
 
-  // Clique num motorista: mostra a trilha. As posições ao vivo já começam a
-  // estendê-la; o histórico do banco entra à frente quando chegar.
-  map.onMarkerClick(async (driverId) => {
-    map.startTrail(driverId);
-    try {
-      map.prependTrail(driverId, await api.getDriverHistory(driverId));
-    } catch (err) {
-      console.warn("histórico indisponível:", err.message);
-    }
-  });
+  map.onMarkerClick(showTrail);
 
   // Render loop: redesenha a cada frame da tela (~60 fps).
   const frame = () => {
@@ -73,8 +77,16 @@ async function startFleet(fleet, map) {
   requestAnimationFrame(frame);
 }
 
+const map = createMap();
+
 setupTabs();
 setupSimPanel();
 setupAnalyticsPanel();
 setupJobsPanel();
-startFleet(createFleet(), createMap());
+// O chat não conhece o mapa: recebe só o que fazer quando a resposta cita um motorista.
+setupChatPanel({
+  onDriverMentioned: (driverId) => {
+    if (map.focusDriver(driverId)) showTrail(driverId);
+  },
+});
+startFleet(createFleet(), map);

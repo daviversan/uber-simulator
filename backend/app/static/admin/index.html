@@ -16,6 +16,7 @@
         <button class="tab-btn active" data-tab="simulacao">Simulação</button>
         <button class="tab-btn" data-tab="analytics">Analytics</button>
         <button class="tab-btn" data-tab="jobs">Jobs</button>
+        <button class="tab-btn" data-tab="chat">Chat</button>
       </nav>
 
       <section id="tab-simulacao" class="tab-panel active">
@@ -64,6 +65,17 @@
       </section>
       <section id="tab-jobs" class="tab-panel">
         <div id="jobs-list"></div>
+      </section>
+      <section id="tab-chat" class="tab-panel">
+        <div class="chat-header">
+          <span class="placeholder">ex.: "quem está parado em São Paulo?"</span>
+          <button id="chat-new" type="button">Nova conversa</button>
+        </div>
+        <div id="chat-log" aria-live="polite"></div>
+        <form id="chat-form">
+          <input id="chat-input" type="text" maxlength="1000" placeholder="Pergunte sobre a frota…" autocomplete="off" />
+          <button type="submit">Enviar</button>
+        </form>
       </section>
     </aside>
 

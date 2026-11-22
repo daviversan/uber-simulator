@@ -12,6 +12,7 @@ Autorização em duas camadas:
 
 Um erro nunca fecha o socket: o cliente recebe uma mensagem de erro e continua conectado.
 """
+import asyncio
 import json
 import logging
 from typing import Any
@@ -45,6 +46,9 @@ ALLOWED = {
 
 
 async def serve(ws: WebSocket, manager: ConnectionManager, r: redis.Redis, instance: str) -> None:
+    # Tasks das ops em background deste socket. O asyncio só guarda referência
+    # fraca a uma task: sem este set, ela pode ser coletada no meio da execução.
+    background: set[asyncio.Task] = set()
     await ws.accept()
     # Primeira mensagem: qual instância atendeu (aparece na barra de status das telas).
     await ws.send_json({"type": "handshake", "instance": instance})
@@ -57,14 +61,19 @@ async def serve(ws: WebSocket, manager: ConnectionManager, r: redis.Redis, insta
             if frame.get("text") is None:
                 await _error(ws, "invalid_message", "apenas frames de texto (JSON)")
                 continue
-            await _handle(ws, manager, r, frame["text"])
+            await _handle(ws, manager, r, frame["text"], background)
     except WebSocketDisconnect:
         pass
     finally:
+        # Ninguém vai ler a resposta: não deixa o LLM trabalhando à toa.
+        for task in background:
+            task.cancel()
         manager.disconnect(ws)
 
 
-async def _handle(ws: WebSocket, manager: ConnectionManager, r: redis.Redis, text: str) -> None:
+async def _handle(
+    ws: WebSocket, manager: ConnectionManager, r: redis.Redis, text: str, background: set[asyncio.Task]
+) -> None:
     try:
         msg = client_message_adapter.validate_json(text)
     except ValidationError as exc:
@@ -91,6 +100,12 @@ async def _handle(ws: WebSocket, manager: ConnectionManager, r: redis.Redis, tex
             manager.set_bbox(ws, BBox.parse(msg.bbox))
         except ValueError:
             await _error(ws, "invalid_message", "bbox deve ser 'west,south,east,north' numérico")
+    elif isinstance(msg, RequestMessage) and rpc.is_background(msg.op):
+        # Op lenta: roda à parte e o loop já lê a próxima mensagem. A resposta
+        # pode chegar fora de ordem; o cliente casa pelo `id`.
+        task = asyncio.create_task(_request(ws, r, conn.role, msg))
+        background.add(task)
+        task.add_done_callback(background.discard)
     elif isinstance(msg, RequestMessage):
         await _request(ws, r, conn.role, msg)
     elif isinstance(msg, PositionMessage):
@@ -150,9 +165,12 @@ async def _request(ws: WebSocket, r: redis.Redis, role: rpc.Caller, msg: Request
         await ws.send_json({"type": "response", "id": msg.id, "ok": True, "data": data})
     except rpc.RpcError as exc:
         await ws.send_json(_failure(msg.id, exc.code, exc.message))
-    except Exception:
+    except Exception:  # CancelledError (socket fechou) é BaseException: passa direto
         logger.exception("op %s falhou", msg.op)
-        await ws.send_json(_failure(msg.id, "internal", "erro interno"))
+        try:
+            await ws.send_json(_failure(msg.id, "internal", "erro interno"))
+        except Exception:
+            pass  # numa task em background o socket pode já ter fechado
 
 
 # --- Respostas de erro ----------------------------------------------------------

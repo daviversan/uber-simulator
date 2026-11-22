@@ -5,6 +5,10 @@ e recebe          {"type": "response", "id": "7", "ok": true, "data": {...}}
 
 Cada op é uma função registrada com @op. `roles` diz quem pode chamá-la, e o
 padrão é só admin: uma op nova nasce fechada (negar por padrão).
+
+`background=True` marca ops lentas (ex.: chat com LLM, dezenas de segundos):
+o ws_handler as roda numa task separada para não travar as outras mensagens
+do mesmo socket. As demais continuam em ordem, uma por vez.
 """
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta, timezone
@@ -14,6 +18,7 @@ import redis.asyncio as redis
 from pydantic import ValidationError
 
 from app import analytics, jobs, store
+from app.ai import agent
 from app.cache import cached
 from app.cities import CITIES
 from app.db import async_session
@@ -34,13 +39,20 @@ class RpcError(Exception):
 
 
 _OPS: dict[str, tuple[Handler, tuple[Caller, ...]]] = {}
+_BACKGROUND: set[str] = set()
 
 
-def op(name: str, roles: tuple[Caller, ...] = ("admin",)):
+def op(name: str, roles: tuple[Caller, ...] = ("admin",), background: bool = False):
     def register(fn: Handler) -> Handler:
         _OPS[name] = (fn, roles)
+        if background:
+            _BACKGROUND.add(name)
         return fn
     return register
+
+
+def is_background(name: str) -> bool:
+    return name in _BACKGROUND
 
 
 async def call(r: redis.Redis, name: str, payload: dict[str, Any], role: Caller) -> Any:
@@ -167,3 +179,20 @@ async def jobs_run(r: redis.Redis, payload: dict[str, Any]) -> dict:
         raise RpcError("not_found", f"job desconhecido: {name}")
     async with async_session() as session:
         return await jobs.run_job(session, r, name)
+
+
+# --- Chat (LLM) ---------------------------------------------------------------
+
+@op("chat.send", background=True)
+async def chat_send(r: redis.Redis, payload: dict[str, Any]) -> dict:
+    conversation_id = _require_str(payload, "conversation_id")
+    message = _require_str(payload, "message")
+    # Limites contra abuso e contra estourar a janela de contexto do modelo.
+    if len(conversation_id) > 64:
+        raise RpcError("invalid_payload", "conversation_id deve ter até 64 caracteres")
+    if len(message) > 1000:
+        raise RpcError("invalid_payload", "mensagem deve ter até 1000 caracteres")
+    try:
+        return await agent.chat(r, conversation_id, message)
+    except agent.LlmUnavailable as exc:
+        raise RpcError("llm_unavailable", str(exc))

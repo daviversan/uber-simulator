@@ -46,13 +46,15 @@ export function createRpc(socket, { timeoutMs = 10000 } = {}) {
   });
 
   return {
-    request(op, payload = {}) {
+    // `timeoutMs` por chamada: ops lentas (ex.: chat com LLM) precisam de mais
+    // que o padrão sem afrouxar o timeout de todas as outras.
+    request(op, payload = {}, { timeoutMs: opTimeoutMs = timeoutMs } = {}) {
       const id = String(nextId++);
       return new Promise((resolve, reject) => {
         const timer = setTimeout(() => {
           pending.delete(id);
-          reject(new RpcError("timeout", `sem resposta para ${op} em ${timeoutMs}ms`));
-        }, timeoutMs);
+          reject(new RpcError("timeout", `sem resposta para ${op} em ${opTimeoutMs}ms`));
+        }, opTimeoutMs);
         pending.set(id, { resolve, reject, timer });
         try {
           socket.send({ type: "request", id, op, payload });

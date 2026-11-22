@@ -116,9 +116,11 @@ recebe `{"type":"response","id":"1","ok":true,"data":[…]}`. As ops ficam em `r
 | `main.py` | Cria o app FastAPI, as rotas das páginas, o `/health` e o `/ws`. Inicia o fanout ao subir. |
 | `settings.py` | Configuração lida do ambiente (URLs, filtro de movimento, modelos do LLM). |
 | `ai/llm.py` | Cliente do LLM (SDK `openai` falando com o Ollama), usado pelo chat e pelo RAG. |
+| `ai/tools.py` | Tools que o LLM pode chamar (resumo da frota, motoristas por cidade, perto de um ponto, status) e seus schemas. |
+| `ai/agent.py` | Loop do agente: modelo ↔ tools até a resposta final; histórico da conversa no Redis. |
 | `ws_handler.py` | Recebe cada mensagem do WebSocket: valida, autoriza por papel e despacha. |
 | `ws.py` | `ConnectionManager`: sockets desta instância, área visível de cada admin, `broadcast`. |
-| `rpc.py` | Registro das ops de pedido/resposta e de quem pode chamar cada uma. |
+| `rpc.py` | Registro das ops de pedido/resposta e de quem pode chamar cada uma. Ops lentas (`background=True`, ex.: `chat.send`) não travam o socket. |
 | `schemas.py` | Modelos pydantic das mensagens e dos comandos do simulador (uniões discriminadas por `type`). |
 | `ingest.py` | Grava uma posição: Redis + pub/sub + Postgres, com a regra do heartbeat. |
 | `events.py` | Pub/sub do Redis: publicar posição/remoção e o loop de fanout. |
@@ -144,7 +146,7 @@ recebe `{"type":"response","id":"1","ok":true,"data":[…]}`. As ops ficam em `r
 | `admin/js/main.js` | Liga tudo: recebe o stream da frota, envia a área visível, roda o render loop. |
 | `admin/js/fleet.js` | Cópia local da frota (`Map` por `driver_id`). |
 | `admin/js/map.js` | Marcadores em canvas, animação entre posições e trilha do motorista clicado. |
-| `admin/js/sim.js`, `analytics.js`, `jobs.js` | Os três painéis da barra lateral. |
+| `admin/js/sim.js`, `analytics.js`, `jobs.js`, `chat.js` | Os painéis da barra lateral. O Chat mostra as tools que o modelo chamou e centraliza o motorista citado. |
 | `driver/js/main.js` | Liga tudo no app do motorista. |
 | `driver/js/join.js` | Tela de entrada: validação de lat/lon e atalho de cidade. |
 | `driver/js/session.js` | Id do motorista (por aba), última posição e o `join` com o servidor. |
@@ -186,5 +188,10 @@ recebe `{"type":"response","id":"1","ok":true,"data":[…]}`. As ops ficam em `r
 - Admin e motorista não reconectam sozinhos (só o simulador reconecta). Se a conexão
   cair, recarregue a página.
 - O job de limpeza só roda pelo botão "Run now" do painel Jobs.
+- Chat: o modelo local (3B) tira coordenadas de lugares da própria memória e erra (ex.:
+  "Paulista" vira Praça da Sé); às vezes ignora regras do prompt. Trocar `LLM_MODEL` por um
+  modelo maior melhora, ao custo de RAM e velocidade.
+- Chat: duas abas usando a mesma conversa ao mesmo tempo podem embaralhar o histórico (o
+  painel envia uma pergunta por vez, mas não há lock entre abas).
 
 O histórico das decisões, fase a fase, está em `PLANO.md`.

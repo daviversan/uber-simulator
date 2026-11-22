@@ -11,9 +11,9 @@ const rpc = conn.rpc;
 // join já encontra o join concluído.
 export const ready = socket.connected().then(() => socket.send({ type: "join", role: "admin" }));
 
-async function call(op, payload) {
+async function call(op, payload, options) {
   await ready;
-  return rpc.request(op, payload);
+  return rpc.request(op, payload, options);
 }
 
 export const api = {
@@ -31,6 +31,12 @@ export const api = {
 
   getJobs: () => call("jobs.list"),
   runJob: (name) => call("jobs.run", { name }),
+
+  // O LLM roda em CPU: uma resposta com tools leva de segundos a ~1 min.
+  // 130 s = um pouco acima do timeout do servidor (120 s), para o erro claro
+  // do servidor chegar antes de o navegador desistir.
+  sendChat: (conversationId, message) =>
+    call("chat.send", { conversation_id: conversationId, message }, { timeoutMs: 130000 }),
 };
 
 // Executa `fn` agora e a cada `intervalMs`. Uma falha só é registrada: o

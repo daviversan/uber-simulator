@@ -67,21 +67,28 @@ Serviços novos: `ollama`, `ollama-pull` (one-shot), `temporal`, `report-worker`
   [Docker: Control startup order](https://docs.docker.com/compose/how-tos/startup-order/)
 - Tokens, contexto e temperatura — [OpenAI: Text generation](https://platform.openai.com/docs/guides/text-generation)
 
-### 3b — Tool calling (`backend/app/ai/`)
-- `tools.py` — funções finas que **reusam** o que existe:
-  - `count_active_drivers` / `fleet_summary` → `store.get_all` ([store.py](backend/app/store.py))
-  - `find_nearby_drivers(lat, lon, radius_km)` → `store.get_nearby`
-  - `get_driver_status(driver_id)` → `store.get_one` (parado? última posição, há quanto tempo)
-  - `drivers_by_city(city_id)` → `cities.nearest_city` ([cities.py](backend/app/cities.py))
-  - dicionário `TOOLS` com o JSON Schema de cada uma.
-- `agent.py` — loop escrito à mão: mensagens → modelo → se `tool_calls`, executa, anexa
-  resultado, repete (máx. 5 voltas) → resposta em texto. System prompt em português.
-- Histórico no Redis: `chat:{conversation_id}` (lista JSON, `EXPIRE 3600`) — a 2ª mensagem cai
-  em outra API (mesma lição da Fase 2).
-- Op nova em [rpc.py](backend/app/rpc.py): `@op("chat.send")` (admin) →
-  `{reply, highlight_driver_id?}`.
-- Admin: aba "Chat" em [admin/index.html](backend/app/static/admin/index.html) +
-  `admin/js/chat.js` usando o `rpc.js` existente; centraliza o marcador citado via `map.js`.
+### 3b — Tool calling (`backend/app/ai/`) — ✅ feito
+- `tools.py` — 4 tools (não 5: menos opções = menos erro num modelo 3B): `fleet_summary`,
+  `drivers_in_city(city_id enum)`, `find_nearby_drivers(lat, lon, radius_km)`,
+  `get_driver_status(driver_id)`. Reusam `store.py`; "parado" vem do Postgres (último
+  deslocamento em `positions`), porque o heartbeat renova o timestamp no Redis sem mover.
+  Só o que está em `TOOLS` executa; erros voltam ao modelo como `{"error": ...}`.
+- `agent.py` — loop à mão (máx. 5 voltas), `temperature=0.1`, histórico compacto no Redis
+  (`chat:{id}`, só pergunta/resposta final, últimas 10, TTL 1 h). O motorista a destacar no mapa
+  é decidido em código (ids vindos de tools que aparecem na resposta), não pelo modelo.
+- `@op("chat.send", background=True)`: ops lentas rodam numa task à parte no `ws_handler.py`,
+  sem travar as outras mensagens do socket; tasks guardadas num set e canceladas ao desconectar.
+- `rpc.js` com timeout por chamada (chat: 130 s; resto: 10 s).
+- Aba "Chat" (`admin/js/chat.js`): `textContent` (resposta do LLM é não confiável), id da
+  conversa no `sessionStorage`, tools usadas e tempo exibidos sob cada resposta.
+
+**Lições que vieram dos testes** (cada uma virou código, não prompt):
+- LLM erra aritmética: recebeu 960902 s e disse "16 minutos" → a tool entrega "11 dias" pronto.
+- Motoristas fantasmas de sessões antigas contavam como ativos → filtro por `stale_after_s`.
+- O 3B dizia "vou tentar com raio maior" sem chamar a tool → a tool amplia o raio sozinha.
+- O modelo respondia do histórico sem consultar → prompt exige tool a cada pergunta.
+- Limite aceito: coordenadas de lugares vêm da "memória" do modelo ("Paulista" virou Praça da
+  Sé). A correção real seria uma tool de geocodificação.
 
 📚 **Estude**
 - Tool/function calling: o modelo não executa nada, ele *pede* — você executa —
