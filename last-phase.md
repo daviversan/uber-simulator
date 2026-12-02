@@ -346,6 +346,26 @@ Testes: `docker compose exec report-worker python -m app.reports.test_reports` (
 - Workflow ID e evitar duplicata (ex.: `report-sao_paulo-2026-11-15`) —
   [Temporal: Workflow ID](https://docs.temporal.io/workflow-execution/workflowid-runid)
 
+**Como ficou (4c) — ✅ feito:** `reports/client.py` (cliente Temporal da API), ops `reports.run`, `reports.status` e
+`reports.overview` em `rpc.py`, aba "Relatórios" (`reports.js`, `index.html`, `api.js`, CSS).
+
+**Decisões e lições (4c):**
+- **"Iniciar" ≠ "executar":** `reports.run` só inicia o workflow e responde na hora com o `workflow_id`; o andamento vem
+  de `reports.status` (polling a cada 2 s na aba). A API não segura conexão enquanto o relatório roda.
+- **Conexão preguiçosa ao Temporal:** a API conecta no primeiro uso, não no boot. Com o Temporal fora do ar, o mapa e o
+  chat seguem normais (`/health` 200) e só a aba responde `temporal_unavailable`; quando ele volta, API e worker
+  reconectam sozinhos. Verificado parando e subindo o serviço.
+- **`workflow_id` determinístico + `USE_EXISTING`:** `report-{cidade|todas}-{dia}` (+ hash curto do e-mail, sem
+  diferenciar maiúsculas; o e-mail não aparece em texto na Temporal UI). Duplo clique acompanha a execução em andamento,
+  sem erro e sem relatório duplicado. Com id aleatório (primeira versão) a política nunca agiria. `FAIL` daria erro ao
+  admin; `TERMINATE_EXISTING` poderia cortar um e-mail no meio. Terminada a execução, o mesmo id pode rodar de novo.
+  O `cli.py` usa o mesmo formato, então CLI e admin compartilham a trava.
+- **Armadilha de leitura:** o `run_id` é um UUIDv7 (começa com o relógio). Os 8 primeiros caracteres cobrem ~65 s, então
+  dois runs seguidos pareciam o mesmo. Para comparar execuções, olhe o id inteiro ou a lista de runs.
+- **Validação no servidor:** cidade conhecida, data ISO e não futura (no fuso do relatório), formato do e-mail.
+- **Interface sem `innerHTML`:** textos vindos do servidor (erros, ids) entram por `textContent` (evita XSS).
+- **O retry aparece ao vivo:** `pending` em `reports.status` mostra a activity e a tentativa atual.
+
 ### 4d — Extra opcional (ponte com o UC3)
 - Activity `summarize` chamando o Ollama com os números **agregados** para um parágrafo de resumo
   executivo no topo do PDF. Lição: agregue antes, o LLM interpreta — não jogue linhas cruas no prompt.

@@ -10,19 +10,24 @@ padrão é só admin: uma op nova nasce fechada (negar por padrão).
 o ws_handler as roda numa task separada para não travar as outras mensagens
 do mesmo socket. As demais continuam em ordem, uma por vez.
 """
+import re
 from collections.abc import Awaitable, Callable
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 from typing import Any, Literal
 
 import redis.asyncio as redis
 from pydantic import ValidationError
+from temporalio.service import RPCError as TemporalRPCError, RPCStatusCode
 
 from app import analytics, jobs, store
 from app.ai import agent
 from app.cache import cached
 from app.cities import CITIES
 from app.db import async_session
+from app.reports import client as reports
 from app.schemas import sim_command_adapter
+from app.settings import settings
 
 # "guest" = socket que ainda não fez `join`.
 Caller = Literal["admin", "driver", "guest"]
@@ -197,3 +202,59 @@ async def chat_send(r: redis.Redis, payload: dict[str, Any]) -> dict:
         return await agent.chat(r, conversation_id, message)
     except agent.LlmUnavailable as exc:
         raise RpcError("llm_unavailable", str(exc))
+
+
+# --- Relatórios (Temporal) ----------------------------------------------------
+
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+def _report_day(payload: dict[str, Any]) -> str:
+    """`date` do pedido, validada: formato ISO e não no futuro (no fuso do relatório)."""
+    raw = payload.get("date")
+    today = datetime.now(ZoneInfo(settings.report_tz)).date()
+    if raw in (None, ""):
+        return today.isoformat()
+    try:
+        day = date.fromisoformat(str(raw))
+    except ValueError:
+        raise RpcError("invalid_payload", "date deve ser YYYY-MM-DD")
+    if day > today:
+        raise RpcError("invalid_payload", "date não pode estar no futuro: ainda não há posições")
+    return day.isoformat()
+
+
+async def _temporal(coro):
+    """Traduz os erros do Temporal em erros de RPC legíveis para o admin."""
+    try:
+        return await coro
+    except reports.TemporalUnavailable as exc:  # não conseguiu nem conectar
+        raise RpcError("temporal_unavailable", str(exc))
+    except TemporalRPCError as exc:
+        if exc.status == RPCStatusCode.NOT_FOUND:
+            raise RpcError("not_found", "execução não encontrada")
+        # Conectou antes, mas o servidor caiu depois: o cliente reconecta sozinho quando ele voltar.
+        raise RpcError("temporal_unavailable", f"Temporal respondeu {exc.status.name}: {exc.message}")
+
+
+@op("reports.run")
+async def reports_run(r: redis.Redis, payload: dict[str, Any]) -> dict:
+    """Inicia um relatório e devolve o workflow_id na hora (não espera o PDF)."""
+    city_id = payload.get("city_id") or None  # None/"" = todas as cidades
+    if city_id is not None and city_id not in CITIES:
+        raise RpcError("not_found", f"cidade desconhecida: {city_id}")
+    email = (payload.get("email") or "").strip() or None
+    # O admin pode mandar o PDF para qualquer endereço: ao menos o formato é conferido.
+    if email is not None and (len(email) > 254 or not _EMAIL_RE.match(email)):
+        raise RpcError("invalid_payload", "email inválido")
+    return await _temporal(reports.start_report(city_id, _report_day(payload), email))
+
+
+@op("reports.status")
+async def reports_status(r: redis.Redis, payload: dict[str, Any]) -> dict:
+    return await _temporal(reports.report_status(_require_str(payload, "workflow_id")))
+
+
+@op("reports.overview")
+async def reports_overview(r: redis.Redis, payload: dict[str, Any]) -> dict:
+    return await _temporal(reports.overview())

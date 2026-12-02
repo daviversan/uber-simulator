@@ -83,6 +83,8 @@ docker compose exec temporal temporal schedule trigger --schedule-id daily-repor
 docker compose exec report-worker python -m app.reports.test_reports
 ```
 
+- No admin, a aba **Relatórios** gera sob demanda (cidade ou todas, data, e-mail opcional) e mostra o andamento.
+  Pedir o mesmo relatório (cidade, dia, e-mail) de novo enquanto roda acompanha a mesma execução.
 - O PDF é gravado em `backend/reports-out/`. Sem `SMTP_USER`/`REPORT_EMAIL_TO` no `.env`, o e-mail é pulado.
 - Gmail: `SMTP_PASSWORD` é uma **senha de app** (myaccount.google.com/apppasswords, exige verificação em 2 etapas).
 - Se o `weather` cair, o relatório espera (até 10 min) e termina sozinho quando ele volta.

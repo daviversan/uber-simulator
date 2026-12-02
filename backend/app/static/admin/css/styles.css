@@ -203,6 +203,62 @@ html, body {
   cursor: default;
 }
 
+/* --- Relatórios -------------------------------------------------------------- */
+
+#report-form .sim-row input[type="date"] {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  color: var(--text);
+  border-radius: 4px;
+  padding: 0.3rem 0.4rem;
+  color-scheme: dark;
+}
+
+#report-email {
+  flex: 1;
+}
+
+.report-status {
+  font-size: 0.85rem;
+  margin: 0.5rem 0 1rem;
+  line-height: 1.4;
+}
+
+.report-status a,
+.report-recent a {
+  color: var(--accent);
+}
+
+.report-heading {
+  margin: 1rem 0 0.4rem;
+  font-size: 0.8rem;
+  color: var(--text-dim);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.report-recent {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  font-size: 0.8rem;
+}
+
+.report-recent li {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.3rem 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.status-COMPLETED { color: #4caf50; }
+.status-RUNNING { color: var(--accent); }
+.status-FAILED,
+.status-TERMINATED,
+.status-TIMED_OUT,
+.status-CANCELED { color: #ef5350; }
+
 /* --- Chat ------------------------------------------------------------------ */
 
 .chat-header {

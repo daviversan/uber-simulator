@@ -1,10 +1,11 @@
-// Tela do admin: mapa da frota em tempo real + painéis (Simulação, Analytics, Jobs).
+// Tela do admin: mapa da frota em tempo real + painéis (Simulação, Analytics, Jobs, Chat, Relatórios).
 import { api, ready, socket } from "./api.js";
 import { setupAnalyticsPanel } from "./analytics.js";
 import { setupChatPanel } from "./chat.js";
 import { createFleet } from "./fleet.js";
 import { setupJobsPanel } from "./jobs.js";
 import { createMap } from "./map.js";
+import { setupReportsPanel } from "./reports.js";
 import { setupSimPanel } from "./sim.js";
 
 const statusDrivers = document.getElementById("status-drivers");
@@ -83,6 +84,7 @@ setupTabs();
 setupSimPanel();
 setupAnalyticsPanel();
 setupJobsPanel();
+setupReportsPanel();
 // O chat não conhece o mapa: recebe só o que fazer quando a resposta cita um motorista.
 setupChatPanel({
   onDriverMentioned: (driverId) => {

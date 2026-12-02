@@ -23,6 +23,7 @@ from temporalio.exceptions import ApplicationError
 from temporalio.worker import Worker
 
 from app.db import async_session
+from app.reports.client import report_workflow_id
 from app.reports.activities import DRIVERS_SQL, day_bounds, yesterday
 from app.reports.data import CityReport, DriverRow, Report, ReportInput
 from app.reports.pdf import build_pdf
@@ -72,6 +73,16 @@ async def test_yesterday_respeita_o_fuso():
     # 02:00 UTC do dia 24 ainda é dia 23 em São Paulo (-3 h): ontem = 22. Em Tóquio (+9 h) já é dia 24 11:00.
     assert await yesterday("2026-11-24T02:00:00+00:00", "America/Sao_Paulo") == "2026-11-22"
     assert await yesterday("2026-11-24T02:00:00+00:00", "Asia/Tokyo") == "2026-11-23"
+
+
+def test_workflow_id_descreve_o_pedido():
+    assert report_workflow_id("sao_paulo", "2026-11-23", None) == "report-sao_paulo-2026-11-23"
+    assert report_workflow_id(None, "2026-11-23", None) == "report-todas-2026-11-23"  # mesmo formato do cli.py
+    ana = report_workflow_id("london", "2026-11-23", "ana@x.com")
+    assert ana == report_workflow_id("london", "2026-11-23", "ANA@x.com")             # caixa não distingue
+    assert ana != report_workflow_id("london", "2026-11-23", "bia@x.com")             # destinatário distingue
+    assert ana != report_workflow_id("london", "2026-11-23", None)
+    assert "ana" not in ana and "@" not in ana                                        # e-mail não vaza no id
 
 
 # ---------- SQL ----------

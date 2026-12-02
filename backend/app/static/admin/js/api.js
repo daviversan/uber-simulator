@@ -30,6 +30,11 @@ export const api = {
   getAnalyticsTimeseries: (metric, bucket) => call("analytics.timeseries", { metric, bucket }),
 
   getJobs: () => call("jobs.list"),
+
+  // Relatórios: `run` só INICIA o workflow (resposta imediata); o andamento vem de `status`.
+  runReport: (cityId, date, email) => call("reports.run", { city_id: cityId, date, email }),
+  getReportStatus: (workflowId) => call("reports.status", { workflow_id: workflowId }),
+  getReportsOverview: () => call("reports.overview"),
   runJob: (name) => call("jobs.run", { name }),
 
   // O LLM roda em CPU: uma resposta com tools leva de segundos a ~1 min.

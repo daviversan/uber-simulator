@@ -33,6 +33,9 @@ class Settings(BaseSettings):
     # Fuso que define o "dia" do relatório e a hora da Schedule (meia-noite AQUI).
     report_tz: str = "America/Sao_Paulo"
     weather_url: str = "http://weather:8000"
+    # Endereço da Temporal UI como o NAVEGADOR enxerga (porta publicada no host), para
+    # os links do admin. Não é o endereço interno do compose.
+    temporal_ui_url: str = "http://localhost:8233"
     # Onde o PDF é gravado. /app é o ./backend montado: o arquivo aparece em backend/reports-out.
     reports_dir: str = "/app/reports-out"
     # Gmail: smtp.gmail.com:587 com STARTTLS e senha de app (não a senha da conta).

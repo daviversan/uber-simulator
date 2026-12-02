@@ -17,6 +17,7 @@
         <button class="tab-btn" data-tab="analytics">Analytics</button>
         <button class="tab-btn" data-tab="jobs">Jobs</button>
         <button class="tab-btn" data-tab="chat">Chat</button>
+        <button class="tab-btn" data-tab="reports">Relatórios</button>
       </nav>
 
       <section id="tab-simulacao" class="tab-panel active">
@@ -76,6 +77,25 @@
           <input id="chat-input" type="text" maxlength="1000" placeholder="Pergunte sobre a frota…" autocomplete="off" />
           <button type="submit">Enviar</button>
         </form>
+      </section>
+      <section id="tab-reports" class="tab-panel">
+        <form id="report-form">
+          <div class="sim-row">
+            <select id="report-city"><option value="">Todas as cidades</option></select>
+            <input id="report-date" type="date" />
+          </div>
+          <div class="sim-row">
+            <input id="report-email" type="text" placeholder="e-mail (opcional: usa REPORT_EMAIL_TO)" />
+            <button type="submit">Gerar</button>
+          </div>
+        </form>
+        <div id="report-status" class="report-status" aria-live="polite"></div>
+
+        <h4 class="report-heading">Automático</h4>
+        <p id="report-next" class="placeholder">—</p>
+
+        <h4 class="report-heading">Execuções recentes</h4>
+        <ul id="report-recent" class="report-recent"></ul>
       </section>
     </aside>
 

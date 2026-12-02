@@ -338,3 +338,18 @@ réplicas dispararia 4 vezes.
 ## Fio condutor
 A API, o worker e o serviço de clima podem cair a qualquer momento; o Temporal transforma
 "tentar de novo até dar certo, sem duplicar o que já foi feito" em configuração, não em código.
+
+---
+
+# Resumo da Etapa 4c — Disparo pelo admin
+
+Decisões detalhadas em [last-phase.md](last-phase.md) (seção 4c).
+
+- **Fluxo:** botão "Gerar" → `reports.run` (valida e **inicia** o workflow, responde com o `workflow_id`) →
+  `reports.status` a cada 2 s (estado, activities pendentes com a tentativa, resultado) → link para a Temporal UI.
+- **Conceitos:** requisição assíncrona (inicia agora, consulta depois); cliente Temporal e conexão preguiçosa;
+  idempotência por `workflow_id` determinístico; `WorkflowIDConflictPolicy` (`FAIL`, `USE_EXISTING`,
+  `TERMINATE_EXISTING`); isolamento de falhas (Temporal fora do ar não derruba o mapa); visibilidade (listar execuções por consulta);
+  XSS (`textContent` em vez de `innerHTML`).
+- **Id do relatório:** `report-sao_paulo-2026-11-23`; com destinatário, `-` + hash curto do e-mail.
+
