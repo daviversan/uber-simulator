@@ -5,6 +5,8 @@ __pycache__/
 .pytest_cache/
 .DS_Store
 *.pdf
+# PDFs do relatório diário (use case 4), gravados pelo report-worker
+backend/reports-out/
 
 # Certificado de proxy corporativo (Zscaler etc.) — específico da máquina, nunca vai pro git.
 # As pastas certs/ em si são versionadas (via .gitkeep) para os Dockerfiles funcionarem
@@ -15,3 +17,5 @@ simulator/certs/*.crt
 !simulator/certs/.gitkeep
 ollama/certs/*.crt
 !ollama/certs/.gitkeep
+weather/certs/*.crt
+!weather/certs/.gitkeep

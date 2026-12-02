@@ -34,6 +34,58 @@ pull termina (`docker compose logs -f ollama-pull`).
 - A porta do Ollama não é publicada (ele não tem autenticação). Para testar:
   `docker compose exec ollama ollama run qwen2.5:3b "olá"`.
 - Para trocar de modelo, mude `LLM_MODEL`/`EMBED_MODEL` no `.env` e rode `docker compose up ollama-pull`.
+- O chat consulta o Manual do Motorista (RAG). Depois do primeiro `up`, rode o job
+  `index_manual` no painel Jobs (ou de novo sempre que editar o manual).
+- Avaliar o chat (cada pergunta 3 vezes): `docker compose exec api_1 python -m app.ai.eval`.
+
+### Volume do Postgres criado antes do pgvector
+
+O Postgres passou de `postgres:16-alpine` para `pgvector/pgvector` (Debian). Quem já tinha o volume
+precisa reconstruir os índices uma vez, porque musl e glibc ordenam texto de forma diferente:
+
+```
+docker compose exec postgres sh -c 'pg_dump -U $POSTGRES_USER -d $POSTGRES_DB -Fc' > backup.dump
+docker compose up -d postgres
+docker compose exec postgres sh -c 'psql -U $POSTGRES_USER -d $POSTGRES_DB -c "REINDEX DATABASE $POSTGRES_DB"'
+```
+
+Volume novo (clone limpo) não precisa de nada.
+
+### Serviço de clima (weather)
+
+Único serviço que fala com o provedor de clima ([Open-Meteo](https://open-meteo.com)). Sem porta
+publicada (o cache fica no Redis e qualquer processo do host poderia gastar a cota). Para testar:
+
+```
+docker compose exec api_1 python -c "import urllib.request as u; print(u.urlopen('http://weather:8000/weather?city=London&date=2026-11-15').read().decode())"
+```
+
+- **Não precisa de chave, cadastro nem cartão**: nada a configurar no `.env`. Limite gratuito: 10.000
+  chamadas/dia (uso não comercial). Por que a Open-Meteo e não a OpenWeather: ver "Decisão" em
+  `last-phase.md` (passo 4a).
+- A API só cobre uma janela de datas (hoje: ~93 dias atrás até ~15 à frente). Fora dela o serviço
+  responde 404 e a mensagem informa a janela real.
+- Respostas: 404 (cidade ou dia sem dados), 422 (parâmetros), 502 (provedor com erro), 504
+  (provedor demorou). O cabeçalho `X-Cache` diz `HIT` ou `MISS`.
+- O `date` é o dia no calendário **local** da cidade.
+- Testes (sem rede): `docker compose exec weather python test_cache_policy.py`, `test_openmeteo.py`
+  e `test_service.py`. Com `--live` o `test_openmeteo.py` consulta a API de verdade.
+
+### Relatório diário (Temporal)
+
+O `report-worker` executa o `CityReportWorkflow` (motoristas por cidade + clima, PDF por e-mail). A Schedule
+`daily-report` o dispara à **00:00 de `REPORT_TZ`** para todas as cidades, com o dia anterior. UI do Temporal:
+http://localhost:8233 (só em localhost: não tem login).
+
+```
+docker compose exec report-worker python -m app.reports.cli --city sao_paulo --date 2026-11-12
+docker compose exec temporal temporal schedule trigger --schedule-id daily-report --address localhost:7233
+docker compose exec report-worker python -m app.reports.test_reports
+```
+
+- O PDF é gravado em `backend/reports-out/`. Sem `SMTP_USER`/`REPORT_EMAIL_TO` no `.env`, o e-mail é pulado.
+- Gmail: `SMTP_PASSWORD` é uma **senha de app** (myaccount.google.com/apppasswords, exige verificação em 2 etapas).
+- Se o `weather` cair, o relatório espera (até 10 min) e termina sozinho quando ele volta.
 
 ## Arquitetura
 
@@ -108,6 +160,8 @@ recebe `{"type":"response","id":"1","ok":true,"data":[…]}`. As ops ficam em `r
 | `.env.example` | Modelo do `.env`: senha do Postgres e limites do filtro de movimento. |
 | `backend/Dockerfile`, `simulator/Dockerfile` | Imagens Python. `certs/` serve para proxy corporativo (Zscaler). |
 | `ollama/Dockerfile` | Servidor de LLM local com o certificado do proxy (quem baixa os modelos é o servidor). |
+| `backend/app/reports/` | Relatório diário: `workflows.py` (a receita), `activities.py` (banco, clima, PDF, e-mail), `worker.py` (processo + Schedule), `cli.py`, `pdf.py`, `data.py`. |
+| `weather/` | Serviço de clima (FastAPI): `main.py` (endpoints), `openmeteo.py` (cliente da Open-Meteo), `wmo.py` (código do tempo -> texto), `errors.py`, `cache.py` (Redis), `schemas.py`, `settings.py`. |
 
 ### Backend (`backend/app/`)
 
@@ -116,8 +170,11 @@ recebe `{"type":"response","id":"1","ok":true,"data":[…]}`. As ops ficam em `r
 | `main.py` | Cria o app FastAPI, as rotas das páginas, o `/health` e o `/ws`. Inicia o fanout ao subir. |
 | `settings.py` | Configuração lida do ambiente (URLs, filtro de movimento, modelos do LLM). |
 | `ai/llm.py` | Cliente do LLM (SDK `openai` falando com o Ollama), usado pelo chat e pelo RAG. |
-| `ai/tools.py` | Tools que o LLM pode chamar (resumo da frota, motoristas por cidade, perto de um ponto, status) e seus schemas. |
+| `ai/tools.py` | Tools que o LLM pode chamar (resumo da frota, motoristas por cidade, perto de um ponto, status, busca no manual) e seus schemas. |
 | `ai/agent.py` | Loop do agente: modelo ↔ tools até a resposta final; histórico da conversa no Redis. |
+| `ai/rag.py` | RAG: corta o manual em trechos, gera embeddings e busca por similaridade no pgvector (devolve a seção inteira). |
+| `ai/eval.py` | Avaliação repetida do chat (`python -m app.ai.eval`). |
+| `knowledge/manual-motorista.md` | Manual do Motorista (regras fictícias) consultado pelo chat. |
 | `ws_handler.py` | Recebe cada mensagem do WebSocket: valida, autoriza por papel e despacha. |
 | `ws.py` | `ConnectionManager`: sockets desta instância, área visível de cada admin, `broadcast`. |
 | `rpc.py` | Registro das ops de pedido/resposta e de quem pode chamar cada uma. Ops lentas (`background=True`, ex.: `chat.send`) não travam o socket. |
@@ -128,10 +185,10 @@ recebe `{"type":"response","id":"1","ok":true,"data":[…]}`. As ops ficam em `r
 | `db.py`, `models.py` | Conexão com o Postgres e as tabelas `drivers`, `positions`, `job_runs`. |
 | `analytics.py` | Consultas SQL do painel Analytics e o histórico de um motorista. |
 | `cache.py` | Cache-aside no Redis usado pelo analytics. |
-| `jobs.py` | Job `cleanup_stale_drivers` (tira do mapa quem sumiu) e o registro das execuções. |
+| `jobs.py` | Jobs `cleanup_stale_drivers` (tira do mapa quem sumiu) e `index_manual` (reindexa o manual do RAG), e o registro das execuções. |
 | `cities.py` | Cidades e seus centros; `nearest_city` classifica uma posição. |
 | `geo.py` | Distância haversine em metros. |
-| `alembic/` | Migrations: `versions/0001_initial.py` cria o schema. |
+| `alembic/` | Migrations: `0001_initial.py` cria o schema; `0002_manual_chunks.py` ativa o pgvector e cria a tabela do RAG. |
 
 ### Frontend (`backend/app/static/`)
 
@@ -191,6 +248,9 @@ recebe `{"type":"response","id":"1","ok":true,"data":[…]}`. As ops ficam em `r
 - Chat: o modelo local (3B) tira coordenadas de lugares da própria memória e erra (ex.:
   "Paulista" vira Praça da Sé); às vezes ignora regras do prompt. Trocar `LLM_MODEL` por um
   modelo maior melhora, ao custo de RAM e velocidade.
+- Chat (RAG): perguntas em 1ª pessoa ("se eu ficar sem sinal…") às vezes não acionam a busca no
+  manual, e perguntas fora do escopo são respondidas mesmo assim. Avaliação atual: 12/21
+  (`python -m app.ai.eval`).
 - Chat: duas abas usando a mesma conversa ao mesmo tempo podem embaralhar o histórico (o
   painel envia uma pergunta por vez, mas não há lock entre abas).
 

@@ -4,6 +4,8 @@
 #                                                          ├──▶ Postgres (histórico)
 #                                                          └──▶ Ollama (LLM local, chat)
 #
+#   Temporal (Schedule 00:00) ──▶ report-worker ──▶ Postgres, weather, Gmail SMTP
+#
 # As 4 APIs são idênticas e sem estado: qualquer uma atende qualquer cliente,
 # porque tudo que é compartilhado mora no Redis ou no Postgres.
 
@@ -42,7 +44,11 @@ services:
       retries: 5
 
   postgres:
-    image: postgres:16-alpine
+    # Postgres 16 + extensão pgvector (busca por similaridade, RAG do use case 3).
+    # Debian, não alpine: a troca de musl para glibc muda a ordenação de texto
+    # (collation), então um volume criado com a imagem alpine precisa de
+    # REINDEX DATABASE uma vez (ver README). Volume novo não precisa de nada.
+    image: pgvector/pgvector:0.8.7-pg16-bookworm
     env_file: [.env]   # POSTGRES_USER / POSTGRES_PASSWORD / POSTGRES_DB
     volumes:
       - postgres-data:/var/lib/postgresql/data
@@ -113,6 +119,69 @@ services:
       ollama:
         condition: service_healthy
 
+  # Único serviço que fala com a Open-Meteo (use case 4): guarda a cota (10.000 chamadas/dia)
+  # num lugar só. Sem porta publicada: o Redis guarda o cache e qualquer processo
+  # do host poderia gastar a cota. Para testar: docker compose exec api_1 python -c ...
+  weather:
+    build: ./weather
+    environment:
+      # Só esta variável, não `env_file: [.env]`: o .env tem a senha do Postgres, e
+      # este serviço não tem motivo para vê-la (privilégio mínimo).
+      REDIS_URL: redis://redis:6379/0
+    volumes:
+      - ./weather:/app
+    command: uvicorn main:app --host 0.0.0.0 --port 8000 --reload
+    depends_on:
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c",
+             "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+
+  # Orquestrador de workflows (use case 4). Modo dev: um processo só com servidor,
+  # banco SQLite e a UI web. Produção seria um cluster com Postgres ou Cassandra.
+  temporal:
+    image: temporalio/temporal:1.10.1
+    # A imagem roda como o usuário `temporal` (uid 1000). O volume vai em /home/temporal
+    # (pasta que já existe na imagem, desse usuário): o Docker copia o dono ao criar o
+    # volume. Numa pasta nova (ex.: /data) o volume nasceria do root e o SQLite falharia.
+    command: server start-dev --ip 0.0.0.0 --ui-port 8233 --db-filename /home/temporal/temporal.db
+    volumes:
+      - temporal-data:/home/temporal
+    ports:
+      # Só a UI, e só em localhost: ela não tem login e permite cancelar workflows.
+      # A porta 7233 (gRPC) fica na rede interna, para o worker e as APIs.
+      - "127.0.0.1:8233:8233"
+    healthcheck:
+      test: ["CMD", "temporal", "operator", "cluster", "health", "--address", "localhost:7233"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # Executa os workflows e activities do relatório (mesma imagem do backend: reusa
+  # db.py, models.py, cities.py, geo.py e settings.py, como o `migrate`). Também cria
+  # a Schedule da meia-noite ao subir.
+  #
+  # NÃO depende do `weather` de propósito: se ele estiver fora, a activity de clima
+  # repete até ele voltar (é para isso que serve o Temporal).
+  report-worker:
+    build: ./backend
+    env_file: [.env]   # SMTP_* e REPORT_*; e a senha do Postgres, que o worker usa
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+    volumes:
+      - ./backend:/app   # dev: código ao vivo; os PDFs aparecem em backend/reports-out
+    # Dev: reinicia o worker quando um .py muda (o equivalente ao --reload do uvicorn).
+    command: watchfiles --filter python "python -m app.reports.worker" app
+    depends_on:
+      temporal:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
   simulator:
     build: ./simulator
     environment:
@@ -134,3 +203,4 @@ volumes:
   redis-data:
   postgres-data:
   ollama-data:
+  temporal-data:

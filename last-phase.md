@@ -9,7 +9,7 @@ OpenAI) e a Fase 5 (relatório com APScheduler + lock no Redis). Os requisitos n
   (dados vivos da frota) com **RAG** sobre um "Manual do Motorista" (conhecimento estático).
 - **UC4:** relatório gerado **on demand (botão no admin) E automaticamente à meia-noite todos os
   dias**, orquestrado pelo **Temporal**. PDF enviado por **Gmail SMTP**, com clima vindo de um
-  **serviço novo** (`weather`) que encapsula a OpenWeather One Call API 4.0. Motoristas
+  **serviço novo** (`weather`) que encapsula a API de clima (**Open-Meteo**; começou como OpenWeather, ver a decisão no 4a). Motoristas
   identificados por `driver_id`.
 
 Decisões tomadas: Tool calling + RAG; só Ollama; Gmail SMTP real; só `driver_id`.
@@ -29,7 +29,7 @@ nginx ─▶ api_1..4 ──┬─▶ redis    (estado, pub/sub, histórico do c
 temporal (Schedule 00:00) ─┐
                            ▼
                      report-worker (mesma imagem do backend) ─┬─▶ postgres
-                                                              ├─▶ weather ─▶ OpenWeather API
+                                                              ├─▶ weather ─▶ Open-Meteo API
                                                               └─▶ smtp.gmail.com
 Temporal UI: localhost:8233
 ```
@@ -101,20 +101,43 @@ Serviços novos: `ollama`, `ollama-pull` (one-shot), `temporal`, `report-worker`
 - Por que o histórico não pode ficar na memória do processo — revisar a Fase 2 do PLANO.md +
   [The Twelve-Factor App: Processes](https://12factor.net/processes)
 
-### 3c — RAG do Manual do Motorista
-- `docs/manual/manual-motorista.md`: 2–3 páginas de regras fictícias (tarifas por cidade,
-  cancelamento, acidente, heartbeat/inatividade, aeroportos), seções `##`.
-- Postgres → imagem `pgvector/pgvector:pg16` (exige `docker compose down -v` uma vez —
-  documentar). Migration `0002_manual_chunks.py`: `CREATE EXTENSION vector` + tabela
-  `manual_chunks(id, section, content, embedding vector(768))`; model em
-  [models.py](backend/app/models.py); dependência `pgvector`.
-- `ai/rag.py`:
-  - `index_manual()` — corta por seção/parágrafo, gera embeddings no Ollama, `DELETE` + `INSERT`.
-    Registrado como job `index_manual` em `JOBS` de [jobs.py](backend/app/jobs.py) → aparece no
-    painel Jobs com "Run now" (reuso total, inclusive `job_runs`).
-  - `search_manual(query, k=3)` — embedding da pergunta + `ORDER BY embedding <=> :q LIMIT 3`.
-- Tool nova `buscar_no_manual(pergunta)`; system prompt: "para regras, use buscar_no_manual e
-  cite a seção; nunca invente regra".
+### 3c — RAG do Manual do Motorista — ✅ feito
+- Manual em `backend/app/knowledge/manual-motorista.md` (não em `docs/`: o container só enxerga
+  `./backend`). Regras fictícias; a seção de sinal descreve o comportamento real do sistema.
+- Postgres → `pgvector/pgvector:0.8.7-pg16-bookworm`. **Sem `down -v`**: backup com `pg_dump`,
+  troca da imagem e `REINDEX DATABASE` (alpine/musl e debian/glibc ordenam texto diferente;
+  índices em texto montados no musl podem ficar inconsistentes no glibc sem nenhum aviso).
+- Migration `0002_manual_chunks.py` (`vector(768)`, sem índice HNSW: 21 linhas não precisam).
+- `ai/rag.py`: chunks de até 350 caracteres (cortados em frase/item, sempre com o título da
+  seção), embeddings em lote, `DELETE`+`INSERT` numa transação. Busca **small-to-big**: compara
+  com os chunks pequenos e devolve a seção inteira.
+- Job `index_manual` no painel Jobs; `jobs.run` passou a `background=True`.
+- Tool `search_manual`, com a instrução de uso (citar a seção, não inventar) dentro do próprio
+  resultado, não no system prompt.
+- `ai/eval.py`: avaliação repetida (`python -m app.ai.eval`). Resultado final: 12/21.
+
+**Lições que vieram das medições** (o plano errou em três pontos):
+- **Modelo de embedding importa mais que qualquer ajuste.** `nomic-embed-text` (inglês) achou o
+  trecho certo em 4/8 perguntas em português; `paraphrase-multilingual`, em 8/8. Prefixo de tarefa
+  do nomic ajudou só +1.
+- **Não existe distância de corte confiável:** perguntas relevantes e fora do assunto tiveram
+  distâncias sobrepostas. O corte planejado foi abandonado.
+- **Limite de contexto do modelo de embedding:** o `paraphrase-multilingual` lê só 128 tokens e
+  corta o resto em silêncio. Chunks de 800 caracteres tinham o final invisível para a busca.
+- **Chunk pequeno separa regras que andam juntas** ("menos de 5 min sem sinal não tem
+  consequência" sem "após 5 min sai do mapa") → small-to-big.
+- **Instrução no system prompt vaza para outras tools:** a regra "responda só com os trechos" fez o
+  modelo procurar trechos no resultado do `fleet_summary`. Instrução específica fica junto do dado.
+- **Ler as mensagens cruas antes de culpar o modelo:** o "erro inventado" era real (o modelo passou
+  `city_id` ao `fleet_summary`, que não aceitava). Tools agora ignoram argumentos desconhecidos.
+- **Histórico contamina:** teste repetido com o mesmo `conversation_id` fez o modelo imitar as
+  próprias respostas ruins. Eval usa conversa nova a cada rodada.
+- O endpoint `/v1` do Ollama ignora `tool_choice="required"` (medido, sem efeito).
+- `qwen3:4b` foi testado e descartado: 3,5 GB carregado, o modo "thinking" estoura o timeout em CPU,
+  e a máquina (agentes corporativos com load 60–99) não permitiu medição justa. Timeout no cliente
+  não cancela a geração no Ollama: a requisição órfã continuou ocupando a CPU.
+- Limites aceitos do 3B: perguntas em 1ª pessoa ("se **eu** ficar…") às vezes não chamam a tool;
+  perguntas fora do escopo ("capital da França") são respondidas.
 
 📚 **Estude**
 - O que é RAG e por que reduz alucinação —
@@ -148,27 +171,94 @@ Por que Temporal e não APScheduler dentro da API: com 4 APIs o APScheduler disp
 Schedule mora no servidor Temporal — dispara **uma** vez, e se o worker estiver fora do ar, a
 execução espera e roda quando ele voltar.
 
-### 4a — Serviço `weather` (container próprio, pasta `weather/`)
-- FastAPI mínimo; Dockerfile com o mesmo bloco de certs do backend.
-- `GET /weather?city=London&date=2026-11-15`:
-  1. Geocoding API (`/geo/1.0/direct?q=...&limit=1`) → lat/lon
-  2. One Call 4.0 `/data/4.0/onecall/timeline/1day?lat&lon&start=<unix 00:00 UTC>&units=metric&lang=pt_br`
-  3. JSON enxuto: `{city, date, temp_min, temp_max, description, precipitation_mm, wind_ms}`
-- `GET /health`; erros 404 (cidade não encontrada) e 502 (falha da OpenWeather).
-- Cache no Redis `weather:{city}:{date}` (dia passado não muda; poupa a cota de 1.000/dia).
-- `.env`: `OPENWEATHER_API_KEY` (assinatura "One Call API", 1.000 chamadas/dia grátis).
-- Só na rede interna do compose (porta exposta apenas em dev para testar com curl).
+### 4a — Serviço `weather` (container próprio, pasta `weather/`) — ✅ feito
+- FastAPI em `weather/`: `main.py` (endpoints), `openmeteo.py` (único módulo que conhece o provedor),
+  `wmo.py` (código do tempo → texto), `errors.py`, `cache.py`, `schemas.py`, `settings.py`, Dockerfile
+  com o bloco de certs. `GET /weather?city=London&date=2026-11-15` e `GET /health`.
+- Geocoding (`geocoding-api.open-meteo.com/v1/search`, `count=1`, `language=pt`) → Forecast
+  (`api.open-meteo.com/v1/forecast`, `start_date=end_date=<dia>`, `timezone=<fuso da cidade>`,
+  `wind_speed_unit=ms`) → `WeatherResponse` (`temp_min_c`, `temp_max_c`, `description`,
+  `rain_probability_pct`, `precipitation_mm`, `wind_max_ms`).
+- Erros: 404 (cidade ou dia sem dados; **não repetir**), 502 (provedor), 504 (timeout). No 4b, o
+  Temporal deve tratar 404 como não repetível e 502/504 como repetíveis.
+- Cache no Redis: `weather:{cidade}:{dia}` e `weather:geo:{cidade}` (30 dias; coordenadas não mudam).
+  Política de TTL (`cache_ttl_seconds(day, now)` em `weather/cache.py`, testes em
+  `weather/test_cache_policy.py`): **antes de ontem 30 dias**, **ontem 3 h (provisório)**, **hoje 1 h
+  e nunca além da meia-noite local**, **futuro 6 h**. Entradas com formato antigo (`ValidationError`)
+  contam como "não achei".
+- Sem porta publicada; recebe só `REDIS_URL` (não `env_file`: o `.env` tem a senha do Postgres).
+  Sem chave, sem cadastro, nada a configurar.
+
+#### Decisão: Open-Meteo no lugar da OpenWeather (por causa do cartão de crédito)
+**Contexto.** O plano original usava a OpenWeather One Call 4.0. Com a chave real, a Geocoding
+respondeu 200 mas a One Call respondeu 401: ela (e a 3.0) exige uma assinatura **separada**,
+"One Call by Call", que pede **cartão de crédito** mesmo para as 1.000 chamadas/dia gratuitas (e
+cobra por chamada acima disso). Num projeto de aprendizado, isso significa dado financeiro de cada
+pessoa que clonar o repositório, e risco de cobrança por engano.
+
+**Decisão.** Trocar o provedor para a **Open-Meteo**: gratuita para uso não comercial, **sem chave,
+sem cadastro e sem cartão**; limites de 10.000 chamadas/dia e 600/min.
+
+| | OpenWeather One Call | Open-Meteo |
+|---|---|---|
+| Cartão de crédito | **obrigatório** (assinatura separada) | **não** |
+| Chave de API | sim (até 2 h para ativar) | não |
+| Cota gratuita | 1.000 chamadas/dia | 10.000 chamadas/dia |
+| Uso comercial | permitido (pago) | **só com plano pago** |
+| Descrição do tempo | texto pronto (`pt_br`) | só um código WMO: traduzimos em `wmo.py` |
+| Chuva do dia | só `rain.1h`, incerto | `precipitation_sum` (mm), `precipitation_probability_max` |
+| Datas cobertas | por `start` (unix) | `start_date`/`end_date`, janela ~93 dias atrás a ~15 à frente |
+
+**O que ganhamos:** zero configuração e zero segredos (some a chave que vazava pelos logs, o 503 "sem
+chave" e a espera de ativação); cota 10× maior; consulta por data civil, sem conversões de unix
+timestamp e `timezone_offset`.
+
+**O que perdemos / custos aceitos:**
+- **Termos:** o plano gratuito é só não comercial. Para um projeto de estudo serve; um produto real
+  precisaria do plano pago ou de outro provedor.
+- **Sem SLA** no plano gratuito.
+- **Janela de datas:** fora dela a API responde 400 (`out of allowed range from X to Y`). O serviço
+  traduz isso em 404 e repassa a mensagem, em vez de fixar a janela no código.
+- **Texto do tempo:** o provedor devolve o código WMO; a tradução para português é nossa
+  (`wmo.describe_weather_code`).
+- **"Probabilidade de chuva" em dia passado** vem preenchida pelo provedor, mas não faz sentido;
+  `summarize` devolve `None` para dias anteriores a hoje (local).
+- **Geocoding por `count=1`** confia na ordenação por população. Conferido com as 6 cidades do
+  projeto (inclusive Lagos, que existe na Nigéria e em Portugal).
+
+**Por que a troca foi barata:** o provedor está isolado em `openmeteo.py`; o contrato do serviço
+(`WeatherResponse`, códigos HTTP, cache) quase não mudou. Foi esse o motivo de isolá-lo desde o início.
+(Mudaram: `wind_ms` → `wind_max_ms`, `Place` ganhou `timezone`, as exceções saíram para `errors.py`.)
+
+**Decisões e lições:**
+- **Os números do TTL vieram de uma conta, não de intuição:** a cota é de 10.000 chamadas/dia e o
+  relatório usa ~12, então TTL curto em previsão quase não custa cota; o limite real é quão velha uma
+  previsão pode estar (1 a 3 h). Um "TTL de lookback" mistura duas coisas: até onde se pode consultar o
+  passado não é quanto tempo se guarda uma resposta.
+- **"Ontem" ≠ "passado":** o relatório pede o dia que fechou há segundos e não sabemos se o provedor já
+  tem o dado final. 3 h limita o estrago de guardar um dado incompleto. **Pendente:** comparar a
+  resposta às 00:05 e às 06:00; se não mudar, "ontem" passa a valer 30 dias.
+- **TTL de "hoje" nunca atravessa a meia-noite (local):** com 24 h fixas, a previsão da manhã de
+  ontem ainda estaria no cache quando o relatório da meia-noite pedisse o dia que acabou de fechar.
+  E a meia-noite tem de ser a da **cidade**: com a data UTC, às 22h em São Paulo o "hoje" cairia no
+  TTL de passado. Por isso `fetch_day` devolve também o `utc_offset_seconds`.
+- **Cache é otimização, não dependência:** erro do Redis vira aviso e a resposta sai sem cache.
+- **Testes sem rede** (`httpx.MockTransport`): `test_cache_policy.py`, `test_openmeteo.py`,
+  `test_service.py`; e `test_openmeteo.py --live` consulta a Open-Meteo de verdade.
 
 📚 **Estude**
-- Por que um serviço separado (responsabilidade única, isolar a chave e a cota) —
+- Por que um serviço separado (responsabilidade única, isolar a cota) —
   [Martin Fowler: Microservices](https://martinfowler.com/articles/microservices.html)
-- A API usada — [One Call API 4.0](https://openweathermap.org/api/one-call-4?collection=one_call_api) ·
-  [Geocoding API](https://openweathermap.org/api/geocoding-api)
+- A API usada — [Open-Meteo Forecast API](https://open-meteo.com/en/docs) ·
+  [Geocoding API](https://open-meteo.com/en/docs/geocoding-api) ·
+  [Termos e limites](https://open-meteo.com/en/terms)
+- Código do tempo (WMO) — tabela `weather_code` em [open-meteo.com/en/docs](https://open-meteo.com/en/docs)
 - Cliente HTTP assíncrono e timeouts — [HTTPX: Async](https://www.python-httpx.org/async/)
 - Cache-aside com TTL — [Microsoft: Cache-Aside pattern](https://learn.microsoft.com/en-us/azure/architecture/patterns/cache-aside)
-- Unix timestamp e UTC — [Python: datetime](https://docs.python.org/3/library/datetime.html)
+- Fuso horário e UTC — [Python: datetime](https://docs.python.org/3/library/datetime.html) ·
+  [zoneinfo](https://docs.python.org/3/library/zoneinfo.html)
 
-### 4b — Temporal + worker
+### 4b — Temporal + worker — ✅ feito
 - Serviço `temporal`: imagem `temporalio/temporal`, comando
   `server start-dev --ip 0.0.0.0 --db-filename /data/temporal.db` (um container, SQLite, UI em
   `localhost:8233`, volume `temporal-data`). Simples de propósito; produção seria cluster +
@@ -211,6 +301,38 @@ execução espera e roda quando ele voltar.
   [smtplib](https://docs.python.org/3/library/smtplib.html) ·
   [Google: senhas de app](https://support.google.com/accounts/answer/185833)
 
+**Como ficou (4b):** `backend/app/reports/` com `data.py` (tipos), `activities.py`, `pdf.py`, `workflows.py`,
+`worker.py`, `cli.py`, `test_reports.py`; serviços `temporal` (UI em `localhost:8233`) e `report-worker` no compose.
+Rodar na mão: `docker compose exec report-worker python -m app.reports.cli --city sao_paulo --date 2026-11-12`.
+Testes: `docker compose exec report-worker python -m app.reports.test_reports` (12 testes).
+
+**Decisões e lições (4b):**
+- **Km no SQL, não no Python:** um dia tem ~220 mil posições. `LAG() OVER (PARTITION BY driver_id ...)` calcula cada
+  trecho no Postgres, que devolve uma linha por motorista (3,6 s para o relatório completo).
+- **Bug real, `LEAST(1, NULL) = 1` no Postgres:** a 1ª posição de cada motorista não tem anterior; `LEAST` ignora o
+  NULL, a fórmula virava `ASIN(1)` e cada motorista ganhava **20.015 km** (meia volta na Terra). O `CASE` agora
+  deixa NULL o trecho sem anterior. Há teste de regressão.
+- **Filtro de "salto de GPS" por velocidade foi descartado:** o simulador anda ~58 m/s (tempo acelerado); um teto de
+  50 m/s apagava quase todo trecho real. A regra virou **lacuna de tempo**: trecho com mais de `stale_after_s`
+  entre as posições é sinal perdido (o motorista saiu do mapa) e não conta como percurso.
+- **Sandbox do workflow:** `zoneinfo` não funciona dentro do workflow (o `ZoneInfo` vira um proxy que o `datetime`
+  recusa). Falha de workflow não é falha de activity: o Temporal repete a *tarefa* para sempre (o teste ficou
+  travado). A conta "ontem no fuso" virou a activity local `yesterday`, que recebe `workflow.now()` e continua
+  determinística.
+- **Classificação dos erros do clima:** 404 e 422 não repetem (`ApplicationError(non_retryable=True)`; só o 404 vira
+  "não encontrado" no PDF); 502, 504, rede e códigos inesperados repetem por até 10 min. Clima faltando não derruba
+  o relatório (degradação graciosa); falta de dados do banco derruba.
+- **E-mail é at-least-once:** se o Gmail aceitar e a conexão cair antes da confirmação, o retry duplica o e-mail.
+  Para um relatório, duplicar é melhor que perder. Senha errada (`SMTPAuthenticationError`) não repete.
+- **PDF não passa pelo histórico do Temporal:** a activity grava o arquivo e devolve só o caminho (*claim check*;
+  limite de 2 MB por valor). Com mais de um worker em máquinas diferentes, iria para um storage compartilhado.
+- **Schedule idempotente:** o worker cria ou atualiza `daily-report` a cada boot (00:00 em `REPORT_TZ`,
+  `overlap=SKIP`, `catchup_window=1 dia`). Mudar `REPORT_TZ` no `.env` vale no próximo boot.
+- **Verificado:** relatório real de 3 dias; `temporal schedule trigger` completou; com o `weather` parado a activity
+  chegou à tentativa 5 e o relatório terminou sozinho quando ele voltou.
+- **Pendente:** envio real do e-mail (preencher `SMTP_USER`, `SMTP_PASSWORD` com senha de app e `REPORT_EMAIL_TO`
+  no `.env`); ainda não testado com o Gmail de verdade.
+
 ### 4c — Disparo on demand pelo admin
 - Ops novas em [rpc.py](backend/app/rpc.py): `reports.run` (`{city_id, date?, email?}` →
   `client.start_workflow(...)` → `workflow_id`) e `reports.status` (`handle.describe()`).
@@ -238,7 +360,7 @@ execução espera e roda quando ele voltar.
 - Atualizar Fases 4 e 5 do [PLANO.md](PLANO.md) apontando para `last-phase.md` (Temporal no lugar
   de APScheduler + lock; Ollama no lugar de OpenAI; RAG adicionado).
 - [README.md](README.md) e [.env.example](.env.example): novas variáveis, porta 8233, como gerar
-  app password do Gmail e chave da OpenWeather, aviso do `down -v` na troca da imagem do Postgres.
+  app password do Gmail, aviso do `down -v` na troca da imagem do Postgres.
 
 ## Verificação
 1. `docker compose up --build` → todos healthy; `ollama-pull` e `migrate` terminam com 0.

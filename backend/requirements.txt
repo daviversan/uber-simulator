@@ -13,6 +13,13 @@ redis[hiredis]==8.1.0
 sqlalchemy[asyncio]==2.0.44
 asyncpg==0.30.0
 alembic==1.16.5
+# Tipo vector do pgvector no SQLAlchemy (embeddings do RAG)
+pgvector==0.5.1
 
 # LLM: SDK da OpenAI apontado para o endpoint compatível do Ollama
 openai==3.57.0
+
+# Relatório diário (use case 4): workflow durável, PDF e chamada ao serviço weather
+temporalio==1.37.0
+fpdf2==2.9.0
+httpx==0.28.1
