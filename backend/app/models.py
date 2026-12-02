@@ -1,7 +1,8 @@
 """Tabelas do Postgres (SQLAlchemy). As migrations em alembic/versions criam o mesmo schema."""
 from datetime import datetime
 
-from sqlalchemy import BigInteger, DateTime, Float, ForeignKey, Index, String, func
+from pgvector.sqlalchemy import Vector
+from sqlalchemy import BigInteger, DateTime, Float, ForeignKey, Index, String, Text, func
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -50,3 +51,20 @@ class JobRun(Base):
 
     # Acelera "última execução de cada job".
     __table_args__ = (Index("idx_job_runs_name_started", "job_name", started_at.desc()),)
+
+
+EMBED_DIM = 768  # paraphrase-multilingual; precisa bater com a migration 0002
+
+
+class ManualChunk(Base):
+    """Um trecho do Manual do Motorista e seu embedding (RAG do chat).
+
+    A tabela é recriada inteira pelo job index_manual: nada aqui é editado à mão.
+    """
+
+    __tablename__ = "manual_chunks"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    section: Mapped[str] = mapped_column(String)
+    content: Mapped[str] = mapped_column(Text)
+    embedding: Mapped[list[float]] = mapped_column(Vector(EMBED_DIM))

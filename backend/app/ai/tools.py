@@ -9,6 +9,7 @@ Pensado para um modelo pequeno (3B): poucas tools, parâmetros simples, cidade
 como enum (o modelo não consegue inventar uma) e resultados curtos, porque tudo
 divide a mesma janela de contexto de ~4096 tokens.
 """
+import inspect
 import json
 import logging
 from collections.abc import Awaitable, Callable
@@ -19,6 +20,7 @@ import redis.asyncio as redis
 from sqlalchemy import func, select
 
 from app import store
+from app.ai import rag
 from app.cities import CITIES, nearest_city
 from app.db import async_session
 from app.geo import haversine_m
@@ -99,11 +101,16 @@ async def _describe(drivers: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 # --- As tools -----------------------------------------------------------------
 
-async def fleet_summary(r: redis.Redis) -> dict[str, Any]:
+async def fleet_summary(r: redis.Redis, city_id: str | None = None) -> dict[str, Any]:
+    # city_id opcional: o modelo pedia fleet_summary(city_id=...) para perguntas
+    # sobre uma cidade, e a tool sem parâmetro falhava. A API se adapta ao uso natural.
     drivers = await _active_drivers(r)
     by_city = {info["name"]: 0 for info in CITIES.values()}
     for d in drivers:
         by_city[CITIES[nearest_city(d["latitude"], d["longitude"])]["name"]] += 1
+    if city_id in CITIES:
+        name = CITIES[city_id]["name"]
+        return {"cidade": name, "motoristas_ativos": by_city[name], "total_motoristas_ativos": len(drivers)}
     return {"total_motoristas_ativos": len(drivers), "por_cidade": by_city}
 
 
@@ -150,6 +157,28 @@ async def get_driver_status(r: redis.Redis, driver_id: str) -> dict[str, Any]:
     return (await _describe([driver]))[0]
 
 
+async def search_manual(r: redis.Redis, question: str) -> dict[str, Any]:
+    """RAG: os 3 trechos do Manual do Motorista mais parecidos com a pergunta.
+
+    Sem corte por distância: no teste do 3c, perguntas relevantes e fora do assunto
+    tiveram distâncias sobrepostas. Quem descarta trecho irrelevante é o modelo,
+    instruído a dizer que o manual não trata do assunto.
+    """
+    hits = await rag.search(question, k=3)
+    if not hits:
+        return {"error": "o manual ainda não foi indexado: rode o job index_manual no painel Jobs"}
+    # A instrução de uso vai junto dos trechos, não no system prompt: lá ela
+    # "vazava" para as outras tools (o modelo procurava trechos no resultado do
+    # fleet_summary e respondia que houve erro). Perto do dado, vale só para ele.
+    return {
+        "instrucao": (
+            "Responda usando só estes trechos do manual e termine com 'Fonte: seção <nome da seção>'. "
+            "Se nenhum trecho responde à pergunta, diga que o manual não trata desse assunto."
+        ),
+        "trechos": [{"secao": h["section"], "texto": h["content"]} for h in hits],
+    }
+
+
 # Nome -> função. O agente só executa o que está aqui: um nome inventado pelo
 # modelo vira erro devolvido a ele, nunca uma chamada arbitrária.
 TOOLS: dict[str, Callable[..., Awaitable[dict[str, Any]]]] = {
@@ -157,6 +186,7 @@ TOOLS: dict[str, Callable[..., Awaitable[dict[str, Any]]]] = {
     "drivers_in_city": drivers_in_city,
     "find_nearby_drivers": find_nearby_drivers,
     "get_driver_status": get_driver_status,
+    "search_manual": search_manual,
 }
 
 TOOL_SCHEMAS: list[dict[str, Any]] = [
@@ -164,8 +194,11 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "fleet_summary",
-            "description": "Total de motoristas ativos agora e quantos há em cada cidade.",
-            "parameters": {"type": "object", "properties": {}},
+            "description": "Total de motoristas ativos agora, por cidade ou de uma cidade só.",
+            "parameters": {
+                "type": "object",
+                "properties": {"city_id": {"type": "string", "enum": list(CITIES), "description": "opcional"}},
+            },
         },
     },
     {
@@ -212,6 +245,21 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "search_manual",
+            "description": (
+                "Busca no Manual do Motorista: regras, tarifas, cancelamento, aeroportos, "
+                "acidentes, sinal/inatividade, avaliação e pagamentos."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {"question": {"type": "string", "description": "a pergunta do usuário"}},
+                "required": ["question"],
+            },
+        },
+    },
 ]
 
 
@@ -223,7 +271,13 @@ async def run_tool(r: redis.Redis, name: str, raw_arguments: str) -> dict[str, A
         return {"error": f"tool desconhecida: {name}"}
     try:
         arguments = json.loads(raw_arguments or "{}")
-        return await fn(r, **arguments)
+        # Modelo pequeno inventa parâmetros. Descartar os desconhecidos (com log)
+        # é melhor que falhar: o resto do pedido costuma estar certo.
+        accepted = inspect.signature(fn).parameters
+        unknown = set(arguments) - set(accepted)
+        if unknown:
+            logger.warning("tool %s: argumentos ignorados %s", name, sorted(unknown))
+        return await fn(r, **{k: v for k, v in arguments.items() if k in accepted})
     except (json.JSONDecodeError, TypeError) as exc:
         # TypeError = argumento faltando ou com nome errado.
         return {"error": f"argumentos inválidos para {name}: {exc}"}

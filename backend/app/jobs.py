@@ -10,6 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import store
+from app.ai.rag import index_manual
 from app.events import publish_removed
 from app.models import JobRun
 from app.settings import settings
@@ -35,6 +36,7 @@ async def cleanup_stale_drivers(r: redis.Redis) -> str:
 # Nome do job -> (descrição, função).
 JOBS = {
     "cleanup_stale_drivers": ("Remove do mapa motoristas sem posição recente", cleanup_stale_drivers),
+    "index_manual": ("Recria os embeddings do Manual do Motorista (RAG do chat)", index_manual),
 }
 
 

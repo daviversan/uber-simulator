@@ -172,7 +172,8 @@ async def jobs_list(r: redis.Redis, payload: dict[str, Any]) -> list[dict]:
         return await jobs.list_jobs(session)
 
 
-@op("jobs.run")
+# background: um job pode demorar (ex.: index_manual chama o LLM) e não deve travar o socket.
+@op("jobs.run", background=True)
 async def jobs_run(r: redis.Redis, payload: dict[str, Any]) -> dict:
     name = _require_str(payload, "name")
     if name not in jobs.JOBS:
