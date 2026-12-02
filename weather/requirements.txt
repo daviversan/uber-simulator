@@ -1,0 +1,13 @@
+# Servidor web
+fastapi==0.141.1
+uvicorn[standard]==0.53.0
+
+# Validação e configuração (lê variáveis de ambiente)
+pydantic==2.13.5
+pydantic-settings==2.15.0
+
+# Cliente HTTP assíncrono para o provedor de clima (Open-Meteo)
+httpx==0.28.1
+
+# Cache das respostas
+redis[hiredis]==8.1.0
