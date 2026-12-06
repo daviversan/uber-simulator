@@ -19,3 +19,12 @@ ollama/certs/*.crt
 !ollama/certs/.gitkeep
 weather/certs/*.crt
 !weather/certs/.gitkeep
+
+# Documentação pessoal de estudo e de apresentação: fica só na máquina, fora do repositório.
+docs/
+PLANO.md
+last-phase.md
+resumo-last-phase.md
+
+# Configuração local do Claude Code (permissões e skills da máquina)
+.claude/

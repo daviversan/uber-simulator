@@ -61,8 +61,8 @@ docker compose exec api_1 python -c "import urllib.request as u; print(u.urlopen
 ```
 
 - **Não precisa de chave, cadastro nem cartão**: nada a configurar no `.env`. Limite gratuito: 10.000
-  chamadas/dia (uso não comercial). Por que a Open-Meteo e não a OpenWeather: ver "Decisão" em
-  `last-phase.md` (passo 4a).
+  chamadas/dia (uso não comercial). Por que a Open-Meteo e não a OpenWeather: a One Call da
+  OpenWeather exige assinatura com cartão de crédito (ver `ARQUITETURA.md`, seção 5).
 - A API só cobre uma janela de datas (hoje: ~93 dias atrás até ~15 à frente). Fora dela o serviço
   responde 404 e a mensagem informa a janela real.
 - Respostas: 404 (cidade ou dia sem dados), 422 (parâmetros), 502 (provedor com erro), 504
@@ -256,4 +256,4 @@ recebe `{"type":"response","id":"1","ok":true,"data":[…]}`. As ops ficam em `r
 - Chat: duas abas usando a mesma conversa ao mesmo tempo podem embaralhar o histórico (o
   painel envia uma pergunta por vez, mas não há lock entre abas).
 
-O histórico das decisões, fase a fase, está em `PLANO.md`.
+A arquitetura completa (componentes, conexões, arquivos por domínio e decisões) está em `ARQUITETURA.md`.

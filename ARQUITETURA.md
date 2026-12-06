@@ -3,8 +3,7 @@
 Documento de referência da arquitetura completa do projeto, incluindo a última fase (use cases 3 e 4).
 Para cada componente: o que faz, com quem fala e um conceito para estudar, com fonte.
 
-Documentos relacionados: [README.md](README.md) (como rodar), [last-phase.md](last-phase.md) (plano e
-decisões da última fase), [resumo-last-phase.md](resumo-last-phase.md) (material de estudo das etapas 3 e 4).
+Documento relacionado: [README.md](README.md) (como rodar, testar e configurar cada serviço).
 
 ---
 
@@ -161,8 +160,7 @@ Todos definidos em [docker-compose.yml](docker-compose.yml).
 - **Função:** responde `GET /weather?city=London&date=2026-11-15` com mínima/máxima, descrição, chuva e
   vento do dia, no calendário local da cidade. É o único serviço que fala com o provedor de clima.
 - **Provedor:** [Open-Meteo](https://open-meteo.com) (gratuita, sem chave nem cartão). O plano original era
-  a OpenWeather One Call 4.0, que exige assinatura com cartão de crédito (decisão registrada em
-  `last-phase.md`, passo 4a).
+  a OpenWeather One Call 4.0, que exige assinatura com cartão de crédito (ver seção 5).
 - **Cache-aside no Redis** com TTL por tipo de dia: antes de ontem 30 dias, ontem 3 h, hoje 1 h (nunca além
   da meia-noite local), futuro 6 h. Se o Redis cair, o serviço continua respondendo sem cache.
 - **Contrato de erros:** 404 (cidade ou dia sem dados: não adianta repetir), 422 (parâmetro inválido),
@@ -423,8 +421,6 @@ Servido pela própria API, sem build: JavaScript em módulos ES, Leaflet para ma
 | Arquivo | Conteúdo |
 |---|---|
 | `README.md` | Como rodar, testar e configurar cada serviço |
-| `last-phase.md` | Plano e decisões dos use cases 3 e 4, passo a passo |
-| `resumo-last-phase.md` | Material de estudo das etapas 3, 4b e 4c |
 | `ARQUITETURA.md` | Este documento |
 
 ---
